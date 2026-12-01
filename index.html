@@ -285,10 +285,11 @@ const esc = s => String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&l
 const fdate = (s,y) => new Date(s+"T00:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",...(y?{year:"numeric"}:{})});
 
 let META, DATA = {}, S = {open:null, tab:"over",
-  f:{region:new Set(),district:new Set(),zone:new Set(),outlet:new Set(),master:new Set(),cat:new Set(),art:[],po:[],sev:new Set()},
+  f:{region:new Set(),district:new Set(),zone:new Set(),outlet:new Set(),master:new Set(),cat:new Set(),ident:new Set(),art:[],po:[],sev:new Set()},
   mov:new Set(), sort:{key:"score",dir:-1}, page:0, pair:null, po:{sort:{key:"ov",dir:-1}, page:0, only:true}};
 let POD = {}, POL = {}, MASTERS = [], ALLMOV = [], DEFSET = new Set();
 let OUT=[], ART=[], COMBO=[], ARTCOMBO=[];
+let IDENT={depts:[],over:new Map(),under:new Map(),has:{over:new Set(),under:new Set()}};
 const has = (set,v) => set.size===0 || set.has(v);
 const uniq = a => [...new Set(a)].sort((x,y)=>x.localeCompare(y));
 
@@ -308,6 +309,10 @@ async function init(){
   }
   OUT = META.outlets.map(o=>({code:o[0],name:o[1]||o[0],region:o[2]||"Unknown",district:ALIAS[o[3]]||o[3]||"Unknown",zone:o[4]||"Undefined"}));
   ART = META.articles.map(a=>({no:a[0],name:a[1]||"",cat:a[2]||"Unknown",master:a[3]||"Unknown",std:a[4]}));
+  OUT.forEach(o=>{ o.k=String(o.code).trim().toUpperCase(); });
+  ART.forEach(a=>{ a.k=String(a.no).trim().replace(/\.0+$/,""); });
+  { const ID=META.ident||{}; IDENT={depts:ID.depts||[],over:new Map(),under:new Map(),has:{over:new Set(),under:new Set()}};
+    for(const k of ["over","under"]) for(const [o,a,di] of (ID[k]||[])){ const key=o+"|"+a; if(!IDENT[k].has(key)) IDENT[k].set(key,[]); const g=IDENT[k].get(key); if(!g.includes(di)) g.push(di); IDENT.has[k].add(di); } }
   COMBO = META.combos.map(c=>({master:c[0],cat:c[1]}));
   const ck = new Map(COMBO.map((c,i)=>[c.master+"\u0001"+c.cat,i]));
   ARTCOMBO = ART.map(a=>ck.has(a.master+"\u0001"+a.cat)?ck.get(a.master+"\u0001"+a.cat):-1);
@@ -321,7 +326,7 @@ async function init(){
   $("#updatedTxt").textContent = META.demo ? "Demo data" : "Data built "+META.generated;
   $("#chips").innerHTML = META.openings.map(d=>'<button type="button" class="chip" aria-pressed="false" data-d="'+d+'">'+fdate(d)+'</button>').join("");
   $("#chips").addEventListener("click",e=>{const b=e.target.closest(".chip"); if(b) setOpening(b.dataset.d);});
-  document.querySelectorAll(".tab").forEach(t=>t.addEventListener("click",()=>{S.tab=t.dataset.t; S.page=0; S.pair=null; S.sort={key:"score",dir:-1}; render();}));
+  document.querySelectorAll(".tab").forEach(t=>t.addEventListener("click",()=>{S.tab=t.dataset.t; S.f.ident.clear(); S.page=0; S.pair=null; S.sort={key:"score",dir:-1}; syncFilters(); render();}));
   buildMS();
   let tm; const typed=(id,key)=>$("#"+id).addEventListener("input",e=>{ clearTimeout(tm); tm=setTimeout(()=>{ S.f[key]=terms(e.target.value); S.page=0; S.po.page=0; render(); },250); });
   typed("fArt","art"); typed("fPo","po");
@@ -348,7 +353,7 @@ function terms(str){
     if(parts.length>1 && parts.every(p=>/^[a-z0-9._-]+$/.test(p)&&/\d/.test(p))) out.push(...parts); else out.push(t); });
   return out;
 }
-const MSDEF=[{k:"region",lab:"Division"},{k:"district",lab:"District"},{k:"zone",lab:"Zone"},{k:"outlet",lab:"Outlet"},{k:"master",lab:"Master category"},{k:"cat",lab:"Category"},{k:"mov",lab:"Movement"}];
+const MSDEF=[{k:"region",lab:"Division"},{k:"district",lab:"District"},{k:"zone",lab:"Zone"},{k:"outlet",lab:"Outlet"},{k:"master",lab:"Master category"},{k:"cat",lab:"Category"},{k:"mov",lab:"Movement"},{k:"ident",lab:"Identified incidents by"}];
 const msSet = k => k==="mov" ? S.mov : S.f[k];
 let MSOPT = {};
 function isDefaultMov(){ if(S.mov.size!==DEFSET.size) return false; for(const m of S.mov) if(!DEFSET.has(m)) return false; return true; }
@@ -362,7 +367,7 @@ function buildMS(){
     el.querySelector(".ms-btn").addEventListener("click",e=>{ e.stopPropagation(); if(el.classList.contains("off")) return; const wasHidden=pop.hidden; closeMS(); if(wasHidden){ pop.hidden=false; q.value=""; msList(k); q.focus(); } });
     q.addEventListener("input",()=>msList(k));
     pop.addEventListener("click",e=>e.stopPropagation());
-    pop.addEventListener("change",e=>{ const cb=e.target.closest("input[type=checkbox]"); if(!cb) return; const set=msSet(k); if(cb.checked) set.add(cb.value); else set.delete(cb.value); msChanged(k); });
+    pop.addEventListener("change",e=>{ const cb=e.target.closest("input[type=checkbox]"); if(!cb) return; const set=msSet(k); if(k==="ident"&&cb.value==="") set.clear(); else if(cb.checked) set.add(cb.value); else set.delete(cb.value); msChanged(k); if(k==="ident") msList(k); });
     el.querySelector(".ms-act").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; const a=b.dataset.a;
       if(a==="clear") msSet(k).clear(); if(a==="def") S.mov=new Set(DEFSET); if(a==="all") S.mov=new Set(ALLMOV.map(m=>m[0]));
       msChanged(k); msList(k); });
@@ -375,12 +380,13 @@ function msList(k){
   const el=document.querySelector('.ms[data-k="'+k+'"]'); if(!el) return;
   const q=el.querySelector(".ms-q").value.trim().toLowerCase(), set=msSet(k), all=MSOPT[k]||[];
   const m=q?all.filter(o=>o.l.toLowerCase().includes(q)):all, shown=m.slice(0,300);
-  el.querySelector(".ms-list").innerHTML = shown.map(o=>'<label class="ms-it"><input type="checkbox" value="'+esc(o.v)+'"'+(set.has(o.v)?" checked":"")+'><span>'+esc(o.l)+'</span></label>').join("")
+  el.querySelector(".ms-list").innerHTML = (k==="ident"?'<label class="ms-it"><input type="checkbox" value=""'+(set.size?"":" checked")+'><span><b>All selected</b></span></label>':"") + shown.map(o=>'<label class="ms-it"><input type="checkbox" value="'+esc(o.v)+'"'+(set.has(o.v)?" checked":"")+'><span>'+esc(o.l)+'</span></label>').join("")
     + (m.length>shown.length?'<div class="ms-more">'+nf(m.length-shown.length)+' more — type to narrow</div>':"") + (!m.length?'<div class="ms-more">Nothing matches</div>':"");
 }
 function msBtn(k){
   const el=document.querySelector('.ms[data-k="'+k+'"]'); if(!el) return; const set=msSet(k); let t, on;
   if(k==="mov"){ const n=ALLMOV.length; on=!isDefaultMov(); t = n&&set.size===n ? "All "+n : isDefaultMov() ? "Default ("+set.size+")" : set.size+" of "+n+" selected"; }
+  else if(k==="ident"){ on=set.size>0; t = !set.size ? "All selected" : set.size<=2 ? [...set].join(", ") : set.size+" selected"; }
   else { on=set.size>0; const one=set.size===1?(MSOPT[k].find(o=>o.v===[...set][0])||{l:[...set][0]}).l:""; t = !set.size ? "All" : set.size===1 ? (k==="outlet"?one.split(" — ")[0]:one) : set.size+" selected"; }
   el.querySelector(".ms-val").textContent=t; el.classList.toggle("on",on);
 }
@@ -398,8 +404,14 @@ function syncFilters(skip){
   MSOPT.master = mk(uniq(COMBO.map(c=>c.master)));
   const cl = uniq(COMBO.filter(c=>has(f.master,c.master)).map(c=>c.cat)); prune(f.cat,cl); MSOPT.cat=mk(cl);
   MSOPT.mov = ALLMOV.map(([c,n])=>({v:c,l:c+"  ("+nf(n)+")"}));
+  const idl = identDepts(S.tab); prune(f.ident,idl); MSOPT.ident = mk(idl);
   MSDEF.forEach(m=>{ msBtn(m.k); const pop=document.querySelector('.ms[data-k="'+m.k+'"] .ms-pop'); if(pop&&!pop.hidden&&m.k!==skip) msList(m.k); });
+  const iel=document.querySelector('.ms[data-k="ident"]'); if(iel) iel.style.display = idl.length ? "" : "none";
 }
+/* ---------- identified incidents (a department already identified this outlet + article) ---------- */
+function identDepts(T){ return (IDENT.depts||[]).filter((_,i)=>IDENT.has[T].has(i)); }
+function identSel(T){ if(!S.f.ident.size) return null; const s=new Set(); IDENT.depts.forEach((d,i)=>{ if(S.f.ident.has(d)&&IDENT.has[T].has(i)) s.add(i); }); return s; }
+function identOK(T,sel,o,a){ const g=IDENT[T].get(OUT[o].k+"|"+ART[a].k); if(!g) return false; for(const x of g) if(sel.has(x)) return true; return false; }
 
 /* ---------- calculation ---------- */
 function masks(){
@@ -453,7 +465,7 @@ function viewOf(d,T){
 function aggregate(d,T,V,custom){
   const {om,cm}=masks(); const c=d.cells;
   const inc = T==="over"?c.oi:c.ui, qty = T==="over"?c.oq:c.uq;
-  const tot={base:0,inc:0,qty:0,val:0,rq:0,sq:0}, reg={}, dist={}, cat={}, outl={};
+  const tot={base:0,inc:0,qty:0,val:0,rq:0,sq:0}, reg={}, dist={}, cat={}, outl={}, ids=identSel(T);
   const grp=(m,k)=>m[k]||(m[k]={base:0,inc:0,qty:0,val:0});
   for(let i=0;i<c.o.length;i++){
     const o=c.o[i], k=c.c[i]; if(!om[o]||!cm[k]) continue;
@@ -462,10 +474,11 @@ function aggregate(d,T,V,custom){
     gs.forEach(g=>{ g.base+=c.base[i]; });
     if(!custom){ tot.inc+=inc[i]; tot.qty+=qty[i]; tot.val+=c.ov[i]; gs.forEach(g=>{ g.inc+=inc[i]; g.qty+=qty[i]; if(T==="over") g.val+=c.ov[i]; }); }
   }
-  if(custom){                                            // movement selection changed: count the recalculated incident rows
+  if(custom){                                            // movement selection or identified-by filter in use: count the incident rows themselves
     for(let i=0;i<V.o.length;i++){
       if(V.score[i]==null) continue; const o=V.o[i], ci=ARTCOMBO[V.a[i]]; if(!om[o]) continue; if(ci>=0&&!cm[ci]) continue;
-      const ot=OUT[o], cn=ci>=0?COMBO[ci].cat:"Unknown", v=V.value[i]||0;
+      if(ids && !identOK(T,ids,o,V.a[i])) continue;
+      const ot=OUT[o], cn=ci>=0?COMBO[ci].cat:"Unknown", v=(V.value?V.value[i]:0)||0;
       tot.inc++; tot.qty+=V.qty[i]; tot.val+=v;
       [grp(reg,ot.region),grp(dist,ot.district),grp(cat,cn),grp(outl,o)].forEach(g=>{ g.inc++; g.qty+=V.qty[i]; g.val+=v; });
     }
@@ -473,10 +486,11 @@ function aggregate(d,T,V,custom){
   return {tot,reg,dist,cat,outl};
 }
 function rowsFor(d,T,V){
-  const {om,cm}=masks(), f=S.f, out=[];
+  const {om,cm}=masks(), f=S.f, out=[], ids=identSel(T);
   for(let i=0;i<V.o.length;i++){
     if(V.score[i]==null) continue;                       // not an incident under this movement selection
     if(!om[V.o[i]]) continue; const a=V.a[i], ci=ARTCOMBO[a]; if(ci>=0 && !cm[ci]) continue;
+    if(ids && !identOK(T,ids,V.o[i],a)) continue;
     if(f.sev.size && !f.sev.has(band(V.score[i])[1])) continue;
     if(f.art.length){ const A=ART[a], t=(A.no+" "+A.name).toLowerCase(); if(!f.art.some(x=>t.includes(x))) continue; }
     if(f.po.length && T==="over"){ const t=String(V.po[i]||"").toLowerCase(); if(!f.po.some(x=>t.includes(x))) continue; }
@@ -505,7 +519,7 @@ function ramp(T,v,max){ const r=RAMP[T]; if(max<=0) return r[0]; return r[Math.m
 
 function render(){
   if(!DATA[S.open]) return;
-  const d=DATA[S.open], T=S.tab, custom = T==="over" && !isDefaultMov();
+  const d=DATA[S.open], T=S.tab, movCustom = T==="over" && !isDefaultMov(), custom = movCustom || !!identSel(T);
   document.documentElement.style.setProperty("--accent",T==="over"?"var(--over)":"var(--under)");
   document.querySelectorAll(".tab").forEach(t=>t.setAttribute("aria-selected",t.dataset.t===T));
   $("#tabHelp").textContent=COPY[T].help;
@@ -523,7 +537,7 @@ function render(){
   const t=A.tot, rate=pct(t.inc,t.base);
   const k4 = T==="over" ? ['Value of over receiving','BDT '+bdt(t.val),'At cost per unit'] : ['Received per unit sold',(t.sq>0?(t.rq/t.sq).toFixed(2):"–")+'×','Units received ÷ units sold'];
   const regs=topN(A.reg,k=>k,8), cats=topN(A.cat,k=>k,8), outs=topN(A.outl,k=>OUT[k].code+" · "+OUT[k].name.replace(/^[A-Z]\d+-/,""),8);
-  let html = custom ? '<div class="mvnote"><span><b>Custom movement selection</b> · '+S.mov.size+' of '+ALLMOV.length+' movements. Incident rows, PO lines and cards are recalculated for the highest-scoring incidents kept by the build, so totals can differ from the default view.</span><button class="btn" id="mvDefault" type="button">Back to default</button></div>' : '';
+  let html = movCustom ? '<div class="mvnote"><span><b>Custom movement selection</b> · '+S.mov.size+' of '+ALLMOV.length+' movements. Incident rows, PO lines and cards are recalculated for the highest-scoring incidents kept by the build, so totals can differ from the default view.</span><button class="btn" id="mvDefault" type="button">Back to default</button></div>' : '';
   S._kpiFn=()=>kpiCards(T,V,t,rate,k4);
   html+='<section class="kpis" id="kpis">'+S._kpiFn()+'</section>';
   html+=tableHTML(d,T,V,custom);
@@ -648,7 +662,8 @@ function tableHTML(d,T,V,custom){
   });
   h+='</tbody></table></div><div class="pager"><button class="btn" id="prev" type="button"'+(S.page===0?" disabled":"")+'>Previous</button><span>Page '+(S.page+1)+' of '+nf(pages)+'</span><button class="btn" id="next" type="button"'+(S.page>=pages-1?" disabled":"")+'>Next</button></div>';
   if(capped) h+='<p class="note">The table lists the '+nf(nInc)+' highest-scoring incidents. The cards, map and charts count all '+nf(T==="over"?d.kpi.over_incidents:d.kpi.under_incidents)+'.</p>';
-  if(custom) h+='<p class="note">Recalculated for the '+nf(nInc)+' incidents that qualify under the selected movements (among the highest-ranked pairs kept by the build).</p>';
+  if(custom && T==="over" && !isDefaultMov()) h+='<p class="note">Recalculated for the '+nf(nInc)+' incidents that qualify under the selected movements (among the highest-ranked pairs kept by the build).</p>';
+  if(S.f.ident.size && identSel(T)) h+='<p class="note">Only incidents identified by '+esc([...S.f.ident].join(", "))+' are shown. Cards, map, charts and tables all follow this filter; the incident rate still compares with all pairs received.</p>';
   return h+'</section>';
 }
 function setPair(o,a){
