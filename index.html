@@ -180,7 +180,7 @@ th .ar{margin-left:4px;opacity:.85}
 tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--surface-2) 45%,var(--surface))}
 tbody tr:hover td{background:color-mix(in srgb,var(--brand) 11%,var(--surface))}
 td{border-bottom-color:color-mix(in srgb,var(--line) 70%,transparent)}
-tr.sv-vh{--sev:var(--sev-vh)} tr.sv-h{--sev:var(--sev-h)} tr.sv-m{--sev:var(--sev-m)}
+tr.sv-vh{--sev:var(--sev-vh)} tr.sv-h{--sev:var(--sev-h)} tr.sv-m{--sev:var(--sev-m)} tr.sv-n{--sev:#c3cbe0}
 tr[class^=sv-] td.s1{border-left:5px solid var(--sev)}
 tr[class^=sv-] td.ovq{background:color-mix(in srgb,var(--sev) 26%,var(--surface));font-weight:700;color:var(--ink)}
 tr[class^=sv-]:hover td.ovq{background:color-mix(in srgb,var(--sev) 36%,var(--surface))}
@@ -411,6 +411,7 @@ function syncFilters(skip){
 /* ---------- identified incidents (a department already identified this outlet + article) ---------- */
 function identDepts(T){ return (IDENT.depts||[]).filter((_,i)=>IDENT.has[T].has(i)); }
 function identSel(T){ if(!S.f.ident.size) return null; const s=new Set(); IDENT.depts.forEach((d,i)=>{ if(S.f.ident.has(d)&&IDENT.has[T].has(i)) s.add(i); }); return s; }
+function identNames(T,o,a){ const g=IDENT[T].get(OUT[o].k+"|"+ART[a].k); return g?g.map(i=>IDENT.depts[i]).join(", "):""; }
 function identOK(T,sel,o,a){ const g=IDENT[T].get(OUT[o].k+"|"+ART[a].k); if(!g) return false; for(const x of g) if(sel.has(x)) return true; return false; }
 
 /* ---------- calculation ---------- */
@@ -488,10 +489,10 @@ function aggregate(d,T,V,custom){
 function rowsFor(d,T,V){
   const {om,cm}=masks(), f=S.f, out=[], ids=identSel(T);
   for(let i=0;i<V.o.length;i++){
-    if(V.score[i]==null) continue;                       // not an incident under this movement selection
+    if(V.score[i]==null && !ids) continue;               // not an incident under this movement selection (identified pairs are listed anyway when the filter is on)
     if(!om[V.o[i]]) continue; const a=V.a[i], ci=ARTCOMBO[a]; if(ci>=0 && !cm[ci]) continue;
     if(ids && !identOK(T,ids,V.o[i],a)) continue;
-    if(f.sev.size && !f.sev.has(band(V.score[i])[1])) continue;
+    if(f.sev.size && (V.score[i]==null || !f.sev.has(band(V.score[i])[1]))) continue;
     if(f.art.length){ const A=ART[a], t=(A.no+" "+A.name).toLowerCase(); if(!f.art.some(x=>t.includes(x))) continue; }
     if(f.po.length && T==="over"){ const t=String(V.po[i]||"").toLowerCase(); if(!f.po.some(x=>t.includes(x))) continue; }
     out.push(i);
@@ -611,6 +612,7 @@ function cellVal(r,i,key){
   if(key==="article") return ART[r.a[i]].no+" "+ART[r.a[i]].name;
   if(key==="cat") return ART[r.a[i]].cat;
   if(key==="days") return "";
+  if(key==="idby") return identNames(S.tab,r.o[i],r.a[i]);
   const v=vv(r,key,i); return v==null?-1e12:v;
 }
 function daysTxt(i){
@@ -639,7 +641,8 @@ function tableHTML(d,T,V,custom){
     return (cellVal(V,b,"qty")||0)-(cellVal(V,a,"qty")||0); });
   S._idx=idx;
   const per=15, pages=Math.max(1,Math.ceil(idx.length/per)); if(S.page>=pages) S.page=pages-1;
-  const slice=idx.slice(S.page*per,S.page*per+per), cols=COLS[T], r=V;
+  const slice=idx.slice(S.page*per,S.page*per+per), cols=(IDENT.depts.length&&IDENT.has[T].size)?COLS[T].concat([["idby","Identified by",0]]):COLS[T], r=V;
+  const nz=v=>v==null?"–":nf(v), nNot=idx.filter(i=>V.score[i]==null).length;
   let nInc=0; for(let i=0;i<r.o.length;i++) if(r.score[i]!=null) nInc++;
   const capped = !custom && nInc < (T==="over"?d.kpi.over_incidents:d.kpi.under_incidents);
   const sv=k=>'<button type="button" class="sevb'+(S.f.sev.has(k)?" on":"")+'" data-sev="'+k+'"><i class="'+k+'"></i>';
@@ -649,21 +652,23 @@ function tableHTML(d,T,V,custom){
   h+='<div class="scroll"><table><thead><tr>'+cols.map((c,ci)=>'<th class="'+(c[2]?"r ":"")+(ci===0?"s1":ci===1?"s2":"")+'" data-k="'+c[0]+'">'+c[1]+(key===c[0]?'<span class="ar">'+(dir>0?"▲":"▼")+'</span>':"")+'</th>').join("")+'</tr></thead><tbody>';
   if(!slice.length) h+='<tr><td colspan="'+cols.length+'" class="empty">No incidents match these filters.</td></tr>';
   slice.forEach(i=>{
-    const sc=r.score[i], bd=band(sc), isSel=!!(T==="over"&&S.pair&&S.pair.o===r.o[i]&&S.pair.a===r.a[i]);
-    const scoreTd='<td><div class="score"><span class="tr"><b style="width:'+Math.min(100,sc/3*100)+'%"></b></span><span class="num">'+sc.toFixed(2)+'</span><span class="band">'+bd[0]+'</span></div></td>';
+    const sc=r.score[i], bd=sc==null?["Not flagged","n"]:band(sc), isSel=!!(T==="over"&&S.pair&&S.pair.o===r.o[i]&&S.pair.a===r.a[i]);
+    const scoreTd = sc==null ? '<td><div class="score"><span class="tr"><b style="width:0"></b></span><span class="num">–</span><span class="band">Not flagged</span></div></td>'
+      : '<td><div class="score"><span class="tr"><b style="width:'+Math.min(100,sc/3*100)+'%"></b></span><span class="num">'+sc.toFixed(2)+'</span><span class="band">'+bd[0]+'</span></div></td>';
     const stock='<td class="r">'+nf(r.open[i])+'</td><td class="r">'+nf(r.recv[i])+'</td><td class="r">'+nf(r.inv[i])+'</td><td class="r">'+nf(r.sales[i])+'</td>'
       +'<td class="r">'+(ART[r.a[i]].std==null?"–":nf(ART[r.a[i]].std))+'</td><td class="r">'+(r.curd&&r.curd[i]!=null?r.curd[i].toFixed(2):"–")+'</td><td class="r">'+(r.sys&&r.sys[i]!=null?nf(r.sys[i]):"–")+'</td>';
     h+='<tr data-i="'+i+'" data-o="'+r.o[i]+'" data-a="'+r.a[i]+'" class="sv-'+bd[1]+(isSel?" sel":"")+'"><td class="wrapc s1">'+esc(OUT[r.o[i]].code)+'<span class="small">'+esc(OUT[r.o[i]].name)+'</span></td>'
      +'<td class="wrapc s2">'+esc(ART[r.a[i]].no)+'<span class="small">'+esc(ART[r.a[i]].name)+'</span></td>'
      +'<td style="min-width:150px">'+esc(ART[r.a[i]].cat)+'<span class="small">'+esc(ART[r.a[i]].master)+'</span></td>';
-    if(T==="over") h+='<td class="r ovq">'+nf(r.qty[i])+'</td><td class="r">'+nf(r.value[i])+'</td>'+scoreTd+stock+'<td class="r">'+nf(vv(r,"close",i))+'</td><td>'+esc(r.po[i])+'</td><td>'+esc(r.mov[i])+'</td><td style="min-width:190px">'+esc(daysTxt(i))+'</td>';
-    else h+='<td class="r ovq">'+nf(r.qty[i])+'</td>'+scoreTd+stock+'<td class="r">'+nf(r.req[i])+'</td>';
+    if(T==="over") h+='<td class="r ovq">'+nz(r.qty[i])+'</td><td class="r">'+nz(r.value[i])+'</td>'+scoreTd+stock+'<td class="r">'+nf(vv(r,"close",i))+'</td><td>'+esc(r.po[i])+'</td><td>'+esc(r.mov[i])+'</td><td style="min-width:190px">'+esc(daysTxt(i))+'</td>';
+    else h+='<td class="r ovq">'+nz(r.qty[i])+'</td>'+scoreTd+stock+'<td class="r">'+nz(r.req[i])+'</td>';
+    if(cols.length>COLS[T].length) h+='<td style="min-width:110px">'+esc(identNames(T,r.o[i],r.a[i]))+'</td>';
     h+='</tr>';
   });
   h+='</tbody></table></div><div class="pager"><button class="btn" id="prev" type="button"'+(S.page===0?" disabled":"")+'>Previous</button><span>Page '+(S.page+1)+' of '+nf(pages)+'</span><button class="btn" id="next" type="button"'+(S.page>=pages-1?" disabled":"")+'>Next</button></div>';
   if(capped) h+='<p class="note">The table lists the '+nf(nInc)+' highest-scoring incidents. The cards, map and charts count all '+nf(T==="over"?d.kpi.over_incidents:d.kpi.under_incidents)+'.</p>';
   if(custom && T==="over" && !isDefaultMov()) h+='<p class="note">Recalculated for the '+nf(nInc)+' incidents that qualify under the selected movements (among the highest-ranked pairs kept by the build).</p>';
-  if(S.f.ident.size && identSel(T)) h+='<p class="note">Only incidents identified by '+esc([...S.f.ident].join(", "))+' are shown. Cards, map, charts and tables all follow this filter; the incident rate still compares with all pairs received.</p>';
+  if(S.f.ident.size && identSel(T)) h+='<p class="note">Showing the outlet–article pairs identified by '+esc([...S.f.ident].join(", "))+'. '+(nNot?nf(nNot)+' of them '+(nNot===1?"is":"are")+' listed as “Not flagged”: the department identified them, but they do not qualify as '+(T==="over"?"over":"under")+' receiving incidents (no score) in this period. ':'')+'The cards, map and charts count only the flagged ones; the incident rate still compares with all pairs received.</p>';
   return h+'</section>';
 }
 function setPair(o,a){
@@ -684,12 +689,12 @@ function wireTable(d,T,V){
   $("#selClear")?.addEventListener("click",clearPair);
   if(T==="over") document.querySelectorAll("tbody tr[data-i]").forEach(tr=>tr.addEventListener("click",()=>setPair(+tr.dataset.o,+tr.dataset.a)));
   $("#csv")?.addEventListener("click",()=>{
-    const cols=COLS[T], r=V;
+    const cols=(IDENT.depts.length&&IDENT.has[T].size)?COLS[T].concat([["idby","Identified by",0]]):COLS[T], r=V;
     const head=["Outlet code","Outlet name","Division","District","Article","Article name","Master category","Category"].concat(cols.slice(3).map(c=>c[1]));
     const lines=[head.join(",")];
     S._idx.forEach(i=>{
       const o=OUT[r.o[i]], a=ART[r.a[i]];
-      const vals=[o.code,o.name,o.region,o.district,a.no,a.name,a.master,a.cat].concat(cols.slice(3).map(c=>c[0]==="days"?daysTxt(i):vv(r,c[0],i)));
+      const vals=[o.code,o.name,o.region,o.district,a.no,a.name,a.master,a.cat].concat(cols.slice(3).map(c=>c[0]==="days"?daysTxt(i):c[0]==="idby"?identNames(T,r.o[i],r.a[i]):vv(r,c[0],i)));
       lines.push(vals.map(v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"').join(","));
     });
     const blob=new Blob(["﻿"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"});
@@ -735,7 +740,7 @@ function renderPO(){
   if(S.pair){ for(let i=0;i<V.o.length;i++) if(V.o[i]===S.pair.o&&V.a[i]===S.pair.a){ rows=[i]; break; } } else rows=rowsFor(d,"over",V);
   const L=[], LR=[], pt=S.f.po;
   for(const i of rows) for(let l=C.off[i];l<C.off[i+1];l++){
-    if(!C.sel[l]) continue; if(S.po.only && !(C.lov[l]>0)) continue;
+    if(!C.sel[l]) continue; if(S.po.only && V.score[i]!=null && !(C.lov[l]>0)) continue;
     if(pt.length){ const t=String(P.lists.po[P.po[l]]).toLowerCase(); if(!pt.some(x=>t.includes(x))) continue; }
     L.push(l); LR.push(i);
   }
