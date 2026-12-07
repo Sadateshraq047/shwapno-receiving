@@ -225,6 +225,28 @@ tbody tr[data-i]{cursor:pointer}
 tbody tr.sel td:not(.ovq){background:color-mix(in srgb,var(--brand) 17%,var(--surface))!important}
 tbody tr.sel td{border-bottom:2px solid var(--brand)}
 .mvnote{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:color-mix(in srgb,var(--sev-m) 22%,var(--surface));border:1px solid color-mix(in srgb,var(--sev-m) 70%,transparent);border-radius:10px;padding:8px 12px;margin:0 0 12px;font-size:12.5px}
+
+/* incident status lights */
+td.s1.hasst{padding-left:32px}
+.stl{position:absolute;left:10px;top:50%;margin-top:-8px;width:16px;height:16px;border-radius:50%;border:2px solid #9fb0d2;background:var(--surface);cursor:pointer;padding:0;transition:transform .12s}
+.stl:hover{transform:scale(1.2)} .stl.off{cursor:not-allowed;opacity:.45}
+.stl[data-st=open],.dot.open{background:#2fb35a;border-color:#1c8a41;box-shadow:0 0 7px 1px rgba(47,179,90,.6)}
+.stl[data-st=running],.dot.running{background:#f6c61a;border-color:#c49700;box-shadow:0 0 7px 1px rgba(246,198,26,.65)}
+.stl[data-st=closed],.dot.closed{background:#e24a4a;border-color:#b02a2a;box-shadow:0 0 7px 1px rgba(226,74,74,.55)}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid #9fb0d2;vertical-align:-2px}
+.stf{display:flex;align-items:center;gap:4px;margin-left:auto;font-weight:600;color:var(--ink)}
+.stb{display:flex;align-items:center;gap:6px;border:1px solid transparent;background:none;border-radius:999px;padding:2px 10px 2px 6px;cursor:pointer;font:inherit;font-weight:600;font-size:12px;color:var(--ink)}
+.stb:hover{border-color:var(--line)} .stb.on{border-color:var(--brand);background:color-mix(in srgb,var(--brand) 10%,var(--surface))}
+.stoff{margin-left:auto;font-size:12px;color:var(--ink-mute)}
+#stMenu{position:fixed;z-index:80;width:300px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 36px rgba(15,27,51,.28);padding:12px 14px;font-size:13px}
+#stMenu h4{margin:0 0 2px;font-size:14px} #stMenu .sub{color:var(--ink-soft);font-size:12px;margin-bottom:8px;word-break:break-word}
+#stMenu .r2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+#stMenu label{display:block;font-size:11px;color:var(--ink-mute);font-weight:600}
+#stMenu input{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit;margin-top:2px}
+#stMenu .opts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
+#stMenu .opts button{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer;font:inherit;font-weight:600}
+#stMenu .opts button:hover{border-color:var(--brand)} #stMenu .opts button.cur{border-color:var(--brand);background:color-mix(in srgb,var(--brand) 10%,var(--surface))}
+#stMenu .last{color:var(--ink-mute);font-size:11.5px;margin-top:6px} #stMenu .msg{color:#c43b3b;font-size:12px;margin-top:6px;min-height:14px}
 </style>
 </head>
 <body>
@@ -285,7 +307,7 @@ const esc = s => String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&l
 const fdate = (s,y) => new Date(s+"T00:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short",...(y?{year:"numeric"}:{})});
 
 let META, DATA = {}, S = {open:null, tab:"over",
-  f:{region:new Set(),district:new Set(),zone:new Set(),outlet:new Set(),master:new Set(),cat:new Set(),ident:new Set(),art:[],po:[],sev:new Set()},
+  f:{region:new Set(),district:new Set(),zone:new Set(),outlet:new Set(),master:new Set(),cat:new Set(),ident:new Set(),art:[],po:[],sev:new Set(),st:new Set()},
   mov:new Set(), sort:{key:"score",dir:-1}, page:0, pair:null, po:{sort:{key:"ov",dir:-1}, page:0, only:true}};
 let POD = {}, POL = {}, MASTERS = [], ALLMOV = [], DEFSET = new Set();
 let OUT=[], ART=[], COMBO=[], ARTCOMBO=[];
@@ -492,6 +514,7 @@ function rowsFor(d,T,V){
     if(V.score[i]==null && !ids) continue;               // not an incident under this movement selection (identified pairs are listed anyway when the filter is on)
     if(!om[V.o[i]]) continue; const a=V.a[i], ci=ARTCOMBO[a]; if(ci>=0 && !cm[ci]) continue;
     if(ids && !identOK(T,ids,V.o[i],a)) continue;
+    if(f.st.size && !f.st.has(stOf(T,V.o[i],a)||"n")) continue;
     if(f.sev.size && (V.score[i]==null || !f.sev.has(band(V.score[i])[1]))) continue;
     if(f.art.length){ const A=ART[a], t=(A.no+" "+A.name).toLowerCase(); if(!f.art.some(x=>t.includes(x))) continue; }
     if(f.po.length && T==="over"){ const t=String(V.po[i]||"").toLowerCase(); if(!f.po.some(x=>t.includes(x))) continue; }
@@ -601,6 +624,65 @@ function wireBars(sets,T){
   });
 }
 
+/* ---------- incident status lights (shared through a Google Sheet, see status_backend/Code.gs) ---------- */
+const ST={api:"",map:new Map(),err:"",names:{open:"Open",running:"Running",closed:"Closed"}};
+const stKey=(T,o,a)=>T+"|"+OUT[o].k+"|"+ART[a].k;
+const stRec=(T,o,a)=>ST.map.get(stKey(T,o,a))||null;
+const stOf=(T,o,a)=>{const x=stRec(T,o,a);return x?x.status:""};
+const lsGet=k=>{try{return localStorage.getItem(k)||""}catch(e){return""}}, lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+function stWhen(iso){ const d=new Date(iso); return isNaN(d)?"":d.toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}); }
+function stTitle(x){ return x?(ST.names[x.status]||"")+" · "+x.by+" · "+stWhen(x.at)+(x.note?" · "+x.note:""):(ST.api?"No status yet - click to set":"Status lights are not connected yet"); }
+function stDot(T,o,a){ const x=stRec(T,o,a); return '<button type="button" class="stl'+(ST.api?"":" off")+'" data-o="'+o+'" data-a="'+a+'" data-st="'+(x?x.status:"")+'" title="'+esc(stTitle(x))+'" aria-label="Incident status"></button>'; }
+function stFilterHTML(){
+  if(!ST.api) return '<span class="stoff">Status lights: not connected yet</span>';
+  const b=(k,l,c)=>'<button type="button" class="stb'+(S.f.st.has(k)?" on":"")+'" data-stf="'+k+'"><i class="dot '+c+'"></i>'+l+'</button>';
+  return '<span class="stf">Status:'+b("open","Open","open")+b("running","Running","running")+b("closed","Closed","closed")+b("n","No status","")+'</span>';
+}
+function stCsv(T,o,a){ const x=stRec(T,o,a); return x?[ST.names[x.status]||"",x.by,x.at]:["","",""]; }
+async function stLoad(first){
+  if(first){ try{ const c=await (await fetch("status_config.json",{cache:"no-cache"})).json(); ST.api=(c.api||"").trim(); }catch(e){ ST.api=""; } }
+  if(!ST.api) return false;
+  try{
+    const j=await (await fetch(ST.api+"?action=list&t="+Date.now(),{redirect:"follow"})).json();
+    if(!j.ok) throw new Error(j.error||"Status store error");
+    const m=new Map(); j.items.forEach(x=>m.set(x.key,x));
+    const ch=JSON.stringify([...m])!==JSON.stringify([...ST.map]); ST.map=m; ST.err=""; return ch;
+  }catch(e){ ST.err=String(e.message||e); return false; }
+}
+async function stSave(T,o,a,status,by,pin,note){
+  const body={action:"set",key:stKey(T,o,a),status,by,pin,note};
+  const j=await (await fetch(ST.api,{method:"POST",redirect:"follow",body:JSON.stringify(body)})).json();
+  if(!j.ok) throw new Error(j.error||"Could not save");
+  if(status) ST.map.set(j.item.key,j.item); else ST.map.delete(j.item.key);
+}
+function stClose(){ document.getElementById("stMenu")?.remove(); }
+function stOpen(btn,T){
+  stClose(); if(!ST.api) return;
+  const o=+btn.dataset.o, a=+btn.dataset.a, cur=stRec(T,o,a), r=btn.getBoundingClientRect();
+  const m=document.createElement("div"); m.id="stMenu";
+  m.innerHTML='<h4>Incident status</h4><div class="sub">'+esc(OUT[o].code+" · "+ART[a].no+" "+ART[a].name)+'</div>'
+   +'<div class="r2"><div><label>Your name</label><input id="stBy" maxlength="40" value="'+esc(lsGet("rw-name"))+'"></div><div><label>PIN</label><input id="stPin" type="password" value="'+esc(lsGet("rw-pin"))+'"></div></div>'
+   +'<div class="opts">'+["open","running","closed"].map(s=>'<button type="button" data-s="'+s+'"'+(cur&&cur.status===s?' class="cur"':'')+'><i class="dot '+s+'"></i>'+ST.names[s]+'</button>').join("")+'<button type="button" data-s="">Clear light</button></div>'
+   +'<label>Note (optional)</label><input id="stNote" maxlength="200" value="'+esc(cur?cur.note:"")+'">'
+   +(cur?'<div class="last">Now: '+esc(ST.names[cur.status])+' · '+esc(cur.by)+' · '+esc(stWhen(cur.at))+'</div>':'<div class="last">No status yet.</div>')+'<div class="msg" id="stMsg"></div>';
+  document.body.appendChild(m);
+  const w=300, x=Math.max(8,Math.min(innerWidth-w-8,r.left)), y=Math.min(innerHeight-m.offsetHeight-8,r.bottom+6); m.style.left=x+"px"; m.style.top=Math.max(8,y)+"px";
+  m.addEventListener("click",async e=>{
+    const b=e.target.closest("button[data-s]"); if(!b) return;
+    const by=$("#stBy").value.trim(), pin=$("#stPin").value, msg=$("#stMsg");
+    if(!by){ msg.textContent="Type your name first."; return; } if(!pin){ msg.textContent="Type the PIN first."; return; }
+    msg.style.color="var(--ink-mute)"; msg.textContent="Saving…"; m.querySelectorAll("button").forEach(x=>x.disabled=true);
+    try{ await stSave(T,o,a,b.dataset.s,by,pin,$("#stNote").value.trim()); lsSet("rw-name",by); lsSet("rw-pin",pin); stClose(); render(); }
+    catch(err){ msg.style.color="#c43b3b"; msg.textContent=(err.message==="Failed to fetch"?"Could not reach the sheet. Check your internet.":err.message); m.querySelectorAll("button").forEach(x=>x.disabled=false); if(err.message==="Wrong PIN") lsSet("rw-pin",""); }
+  });
+}
+document.addEventListener("click",e=>{ if(!e.target.closest("#stMenu")&&!e.target.closest(".stl")) stClose(); });
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") stClose(); });
+function wireStatus(T){
+  document.querySelectorAll(".stl").forEach(b=>b.addEventListener("click",e=>{ e.stopPropagation(); stOpen(b,T); }));
+  document.querySelectorAll(".stb").forEach(b=>b.addEventListener("click",()=>{ const s=S.f.st,k=b.dataset.stf; if(s.has(k)) s.delete(k); else s.add(k); S.page=0; render(); }));
+}
+
 /* ---------- table ---------- */
 const COLS = {
   over:[["outlet","Outlet",0],["article","Article",0],["cat","Category",0],["qty","Over qty",1],["value","Value (BDT)",1],["score","Score",0],["open","Opening stock",1],["recv","Receiving qty",1],["inv","Total inventory",1],["sales","Sales qty",1],["std","Std. stock days",1],["curd","Current stock day",1],["sys","Current stock in system",1],["close","Closing stock on receiving",1],["po","PO",0],["mov","Movement",0],["days","Received on (over qty)",0]],
@@ -647,7 +729,7 @@ function tableHTML(d,T,V,custom){
   const capped = !custom && nInc < (T==="over"?d.kpi.over_incidents:d.kpi.under_incidents);
   const sv=k=>'<button type="button" class="sevb'+(S.f.sev.has(k)?" on":"")+'" data-sev="'+k+'"><i class="'+k+'"></i>';
   let h='<section class="panel"><div class="tbl-head"><div><h2>'+COPY[T].name+' incidents</h2><p class="sub" style="margin-bottom:0">'+nf(idx.length)+' rows match the filters. Click a heading to sort and a row to select it; the table scrolls inside its box.</p></div><button class="btn primary" id="csv" type="button">Download CSV</button></div>';
-  h+='<div class="sevleg">'+sv("vh")+'Very high <em>score &gt; 2.5</em></button>'+sv("h")+'High <em>score 1 – 2.5</em></button>'+sv("m")+'Moderate high <em>score 0 – 1</em></button><em class="sevtip">Click a level to filter the table and PO lines.</em></div>';
+  h+='<div class="sevleg">'+sv("vh")+'Very high <em>score &gt; 2.5</em></button>'+sv("h")+'High <em>score 1 – 2.5</em></button>'+sv("m")+'Moderate high <em>score 0 – 1</em></button>'+stFilterHTML()+'<em class="sevtip">Click a level to filter the table and PO lines.</em></div>';
   h+='<div class="selbar" id="selbar">'+selBarHTML(d)+'</div>';
   h+='<div class="scroll"><table><thead><tr>'+cols.map((c,ci)=>'<th class="'+(c[2]?"r ":"")+(ci===0?"s1":ci===1?"s2":"")+'" data-k="'+c[0]+'">'+c[1]+(key===c[0]?'<span class="ar">'+(dir>0?"▲":"▼")+'</span>':"")+'</th>').join("")+'</tr></thead><tbody>';
   if(!slice.length) h+='<tr><td colspan="'+cols.length+'" class="empty">No incidents match these filters.</td></tr>';
@@ -657,7 +739,7 @@ function tableHTML(d,T,V,custom){
       : '<td><div class="score"><span class="tr"><b style="width:'+Math.min(100,sc/3*100)+'%"></b></span><span class="num">'+sc.toFixed(2)+'</span><span class="band">'+bd[0]+'</span></div></td>';
     const stock='<td class="r">'+nf(r.open[i])+'</td><td class="r">'+nf(r.recv[i])+'</td><td class="r">'+nf(r.inv[i])+'</td><td class="r">'+nf(r.sales[i])+'</td>'
       +'<td class="r">'+(ART[r.a[i]].std==null?"–":nf(ART[r.a[i]].std))+'</td><td class="r">'+(r.curd&&r.curd[i]!=null?r.curd[i].toFixed(2):"–")+'</td><td class="r">'+(r.sys&&r.sys[i]!=null?nf(r.sys[i]):"–")+'</td>';
-    h+='<tr data-i="'+i+'" data-o="'+r.o[i]+'" data-a="'+r.a[i]+'" class="sv-'+bd[1]+(isSel?" sel":"")+'"><td class="wrapc s1">'+esc(OUT[r.o[i]].code)+'<span class="small">'+esc(OUT[r.o[i]].name)+'</span></td>'
+    h+='<tr data-i="'+i+'" data-o="'+r.o[i]+'" data-a="'+r.a[i]+'" class="sv-'+bd[1]+(isSel?" sel":"")+'"><td class="wrapc s1 hasst">'+stDot(T,r.o[i],r.a[i])+esc(OUT[r.o[i]].code)+'<span class="small">'+esc(OUT[r.o[i]].name)+'</span></td>'
      +'<td class="wrapc s2">'+esc(ART[r.a[i]].no)+'<span class="small">'+esc(ART[r.a[i]].name)+'</span></td>'
      +'<td style="min-width:150px">'+esc(ART[r.a[i]].cat)+'<span class="small">'+esc(ART[r.a[i]].master)+'</span></td>';
     if(T==="over") h+='<td class="r ovq">'+nz(r.qty[i])+'</td><td class="r">'+nz(r.value[i])+'</td>'+scoreTd+stock+'<td class="r">'+nf(vv(r,"close",i))+'</td><td>'+esc(r.po[i])+'</td><td>'+esc(r.mov[i])+'</td><td style="min-width:190px">'+esc(daysTxt(i))+'</td>';
@@ -687,14 +769,15 @@ function wireTable(d,T,V){
   $("#next")?.addEventListener("click",()=>{S.page++; render(); $(".tbl-head")?.scrollIntoView({block:"nearest"});});
   document.querySelectorAll(".sevb").forEach(b=>b.addEventListener("click",()=>{ const s=S.f.sev, k=b.dataset.sev; if(s.has(k)) s.delete(k); else s.add(k); S.page=0; S.po.page=0; render(); }));
   $("#selClear")?.addEventListener("click",clearPair);
+  wireStatus(T);
   if(T==="over") document.querySelectorAll("tbody tr[data-i]").forEach(tr=>tr.addEventListener("click",()=>setPair(+tr.dataset.o,+tr.dataset.a)));
   $("#csv")?.addEventListener("click",()=>{
     const cols=(IDENT.depts.length&&IDENT.has[T].size)?COLS[T].concat([["idby","Identified by",0]]):COLS[T], r=V;
-    const head=["Outlet code","Outlet name","Division","District","Article","Article name","Master category","Category"].concat(cols.slice(3).map(c=>c[1]));
+    const head=["Outlet code","Outlet name","Division","District","Article","Article name","Master category","Category"].concat(cols.slice(3).map(c=>c[1])).concat(["Status","Status by","Status updated"]);
     const lines=[head.join(",")];
     S._idx.forEach(i=>{
       const o=OUT[r.o[i]], a=ART[r.a[i]];
-      const vals=[o.code,o.name,o.region,o.district,a.no,a.name,a.master,a.cat].concat(cols.slice(3).map(c=>c[0]==="days"?daysTxt(i):c[0]==="idby"?identNames(T,r.o[i],r.a[i]):vv(r,c[0],i)));
+      const vals=[o.code,o.name,o.region,o.district,a.no,a.name,a.master,a.cat].concat(cols.slice(3).map(c=>c[0]==="days"?daysTxt(i):c[0]==="idby"?identNames(T,r.o[i],r.a[i]):vv(r,c[0],i))).concat(stCsv(T,r.o[i],r.a[i]));
       lines.push(vals.map(v=>'"'+String(v==null?"":v).replace(/"/g,'""')+'"').join(","));
     });
     const blob=new Blob(["﻿"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"});
@@ -777,6 +860,8 @@ function renderPO(){
 }
 
 init();
+stLoad(true).then(()=>{ if(DATA[S.open]) render(); });
+setInterval(()=>stLoad(false).then(ch=>{ if(ch&&!document.getElementById("stMenu")&&DATA[S.open]) render(); }),60000);
 </script>
 </body>
 </html>
